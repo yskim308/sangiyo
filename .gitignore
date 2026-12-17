@@ -1,0 +1,20 @@
+# Environment variables
+.env
+.env.*
+
+# SQLite databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Go build artifacts
+/sangiyo
+/bt-jobs
+*.exe
+*.test
+*.out
+
+# OS files
+.DS_Store
