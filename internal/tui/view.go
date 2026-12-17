@@ -94,7 +94,12 @@ func (m Model) renderFilterBar() string {
 		for i, lbl := range jobFilterLabels {
 			pill := fmt.Sprintf("%s (%d)", lbl, m.jobFilterCount(i))
 			if i == m.jobFilterIdx {
-				parts = append(parts, stylePillActive.Render(pill))
+				if m.jobFilterNot && i > 0 {
+					pill = fmt.Sprintf("NOT %s (%d)", lbl, len(m.allJobs))
+					parts = append(parts, styleBadgeInferred.Render(pill))
+				} else {
+					parts = append(parts, stylePillActive.Render(pill))
+				}
 			} else {
 				parts = append(parts, stylePillInactive.Render(pill))
 			}
@@ -113,7 +118,13 @@ func (m Model) renderFilterBar() string {
 		}
 		ats := companyATSOptions[m.compATSIdx]
 		if ats != "" {
-			parts = append(parts, styleBadgeInferred.Render(fmt.Sprintf("ATS:%s (%d)", ats, m.atsCounts[ats])))
+			prefix := "ATS:"
+			cnt := m.atsCounts[ats]
+			if m.compATSNot {
+				prefix = "NOT ATS:"
+				cnt = len(m.allCompanies)
+			}
+			parts = append(parts, styleBadgeInferred.Render(fmt.Sprintf("%s%s (%d)", prefix, ats, cnt)))
 		}
 		if m.compSearch != "" {
 			parts = append(parts, styleLabel.Render(fmt.Sprintf(" /%s (%d · Esc clear)", m.compSearch, len(m.companies))))
@@ -394,9 +405,19 @@ func (m Model) renderFilterMenu() string {
 	var b strings.Builder
 	if m.tab == tabJobs {
 		b.WriteString(styleTitle.Render("Jobs Filter / Options") + "\n\n")
+		notBox := "[ ]"
+		if m.jobFilterNot {
+			notBox = "[x]"
+		}
+		notCursor := "  "
+		if m.filterMenuIdx == 0 {
+			notCursor = "> "
+		}
+		b.WriteString(fmt.Sprintf("%s%s NOT (invert active filter)\n\n", notCursor, notBox))
+
 		for i, lbl := range jobFilterLabels {
 			cursor := "  "
-			if i == m.filterMenuIdx {
+			if i+1 == m.filterMenuIdx {
 				cursor = "> "
 			}
 			active := ""
@@ -407,10 +428,20 @@ func (m Model) renderFilterMenu() string {
 		}
 	} else {
 		b.WriteString(styleTitle.Render("Companies Filter / Options") + "\n\n")
+		notBox := "[ ]"
+		if m.compATSNot {
+			notBox = "[x]"
+		}
+		notCursor := "  "
+		if m.filterMenuIdx == 0 {
+			notCursor = "> "
+		}
+		b.WriteString(fmt.Sprintf("%s%s NOT (invert ATS filter)\n\n", notCursor, notBox))
+
 		b.WriteString(styleLabel.Render("Status:") + "\n")
 		for i, lbl := range companyStatusLabels {
 			cursor := "  "
-			if i == m.filterMenuIdx {
+			if i+1 == m.filterMenuIdx {
 				cursor = "> "
 			}
 			active := ""
@@ -421,7 +452,7 @@ func (m Model) renderFilterMenu() string {
 		}
 		b.WriteString("\n" + styleLabel.Render("ATS Type:") + "\n")
 		for j, ats := range companyATSOptions {
-			idx := len(companyStatusLabels) + j
+			idx := 1 + len(companyStatusLabels) + j
 			cursor := "  "
 			if idx == m.filterMenuIdx {
 				cursor = "> "
@@ -437,7 +468,7 @@ func (m Model) renderFilterMenu() string {
 			}
 		}
 	}
-	b.WriteString("\n" + styleMuted.Render("j/k: move · Enter: select · Esc: close"))
+	b.WriteString("\n" + styleMuted.Render("j/k: move · Enter: select · !: toggle NOT · Esc: close"))
 	return styleModal.Render(b.String())
 }
 
@@ -457,8 +488,8 @@ func (m Model) renderHelpModal() string {
 	help := styleTitle.Render("sangiyo Keybindings") + "\n\n" +
 		styleLabel.Render("Global") + "\n" +
 		"  Tab / 1 / 2   Switch between Jobs and Companies\n" +
-		"  /             Search (Esc clears)\n" +
-		"  f             Open Filter / Options menu\n" +
+		"  /             Search (use -word or !word to exclude; Esc clears)\n" +
+		"  f / !         Open Filter / Options menu / Toggle NOT inversion\n" +
 		"  [ / ]         Quick-cycle filter tabs\n" +
 		"  j/k, g/G      Move list cursor (top/bottom)\n" +
 		"  J/K, Ctrl+d/u Scroll right-hand detail pane\n" +

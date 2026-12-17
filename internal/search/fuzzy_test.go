@@ -36,6 +36,18 @@ func TestFilterJobsMultiTokenAndFuzzy(t *testing.T) {
 	if len(got) != 1 || got[0].ID != 1 {
 		t.Fatalf("description 'pytorch' = %+v, want ID 1", got)
 	}
+
+	// Negated tokens ("-python", "!당근")
+	got = FilterJobs(items, "-python !당근")
+	if len(got) != 1 || got[0].ID != 3 {
+		t.Fatalf("negated '-python !당근' = %+v, want ID 3", got)
+	}
+
+	// Positive + negated combined
+	got = FilterJobs(items, "강남 -python")
+	if len(got) != 1 || got[0].ID != 3 {
+		t.Fatalf("combined '강남 -python' = %+v, want ID 3", got)
+	}
 }
 
 func TestFilterCompaniesChosungAndRegion(t *testing.T) {

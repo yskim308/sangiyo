@@ -18,7 +18,8 @@ type Field struct {
 }
 
 // Match scores query against fields using multi-token AND semantics.
-// Every whitespace-separated token must match at least one field.
+// Every positive token must match at least one field; any token prefixed with
+// "-" or "!" (e.g. "-senior", "!인턴") excludes the item if it matches any field.
 // Returns (totalScore, matched).
 func Match(query string, fields []Field) (int, bool) {
 	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
@@ -27,13 +28,23 @@ func Match(query string, fields []Field) (int, bool) {
 	}
 
 	total := 0
-	for _, tok := range tokens {
+	hasPositive := false
+	for _, rawTok := range tokens {
+		negated := false
+		tok := rawTok
+		if (strings.HasPrefix(tok, "-") || strings.HasPrefix(tok, "!")) && len(tok) > 1 {
+			negated = true
+			tok = tok[1:]
+		}
+
 		bestForToken := 0
 		for _, f := range fields {
 			if strings.TrimSpace(f.Text) == "" {
 				continue
 			}
-			s := scoreToken(tok, f.Text, f.AllowFuzzy)
+			// For negated tokens, use substring/chosung (no loose fuzzy) so exclusions stay precise.
+			allowFuzzy := f.AllowFuzzy && !negated
+			s := scoreToken(tok, f.Text, allowFuzzy)
 			if s > 0 {
 				weighted := s * f.Weight
 				if weighted > bestForToken {
@@ -41,10 +52,23 @@ func Match(query string, fields []Field) (int, bool) {
 				}
 			}
 		}
+
+		if negated {
+			if bestForToken > 0 {
+				return 0, false
+			}
+			continue
+		}
+
+		hasPositive = true
 		if bestForToken == 0 {
 			return 0, false
 		}
 		total += bestForToken
+	}
+
+	if !hasPositive {
+		return 1, true
 	}
 	return total, true
 }

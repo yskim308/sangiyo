@@ -36,6 +36,7 @@ type ListJobsOptions struct {
 	BTSignal         string // EXPLICIT, INFERRED
 	JuniorOnly       bool
 	Status           string // new, saved, applied, dismissed
+	Negate           bool   // invert the active BT/Junior/Status predicate
 	IncludeDismissed bool
 	Limit            int
 }
@@ -137,7 +138,11 @@ func (s *Store) ListJobs(ctx context.Context, opts ListJobsOptions) ([]Job, erro
 	where = append(where, "(c.id IS NULL OR c.hidden = 0)")
 
 	if st := strings.TrimSpace(opts.Status); st != "" {
-		where = append(where, "j.status = ?")
+		if opts.Negate {
+			where = append(where, "j.status != ?")
+		} else {
+			where = append(where, "j.status = ?")
+		}
 		args = append(args, st)
 	}
 	if src := strings.TrimSpace(opts.Source); src != "" {
@@ -145,11 +150,19 @@ func (s *Store) ListJobs(ctx context.Context, opts ListJobsOptions) ([]Job, erro
 		args = append(args, src)
 	}
 	if bt := strings.TrimSpace(opts.BTSignal); bt != "" {
-		where = append(where, "j.bt_signal = ?")
+		if opts.Negate {
+			where = append(where, "j.bt_signal != ?")
+		} else {
+			where = append(where, "j.bt_signal = ?")
+		}
 		args = append(args, strings.ToUpper(bt))
 	}
 	if opts.JuniorOnly {
-		where = append(where, "j.is_junior = 1")
+		if opts.Negate {
+			where = append(where, "j.is_junior = 0")
+		} else {
+			where = append(where, "j.is_junior = 1")
+		}
 	}
 	if q := strings.TrimSpace(opts.Search); q != "" {
 		where = append(where, "(j.title LIKE ? OR j.company_name LIKE ? OR j.department LIKE ?)")

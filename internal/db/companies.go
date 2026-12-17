@@ -37,6 +37,7 @@ type ListCompaniesOptions struct {
 	Search        string
 	Region        string
 	ATSType       string
+	NegateATS     bool
 	MatchedOnly   bool
 	UnmatchedOnly bool
 	ManualOnly    bool
@@ -132,7 +133,11 @@ func (s *Store) ListCompanies(ctx context.Context, opts ListCompaniesOptions) ([
 		args = append(args, like, like)
 	}
 	if ats := strings.TrimSpace(opts.ATSType); ats != "" {
-		where = append(where, "ats_type = ?")
+		if opts.NegateATS {
+			where = append(where, "ats_type != ?")
+		} else {
+			where = append(where, "ats_type = ?")
+		}
 		args = append(args, ats)
 	}
 	if opts.MatchedOnly {

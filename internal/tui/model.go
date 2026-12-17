@@ -123,6 +123,7 @@ type Model struct {
 	jobIdx       int
 	jobScroll    int
 	jobFilterIdx int
+	jobFilterNot bool
 	jobSearch    string
 	jobViewport  viewport.Model
 	loadingDesc  int64
@@ -135,6 +136,7 @@ type Model struct {
 	compScroll       int
 	compStatusIdx    int
 	compATSIdx       int
+	compATSNot       bool
 	compSearch       string
 	compViewport     viewport.Model
 	selectedCompID   int64
@@ -172,7 +174,7 @@ func Run(cfg config.Config, store *db.Store) error {
 // NewModel initializes the TUI model.
 func NewModel(cfg config.Config, store *db.Store) Model {
 	si := textinput.New()
-	si.Placeholder = "Type to search... (Enter to apply, Esc to cancel)"
+	si.Placeholder = "Search... (use -word or !word to exclude · Enter to apply)"
 	si.CharLimit = 100
 	si.SetVirtualCursor(false) // use real hardware cursor so CJK/Korean IME preedit renders inline
 
@@ -350,6 +352,20 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "f":
 		m.mode = modeFilterMenu
 		m.filterMenuIdx = 0
+		return m, nil
+	case "!":
+		if m.tab == tabJobs && m.jobFilterIdx > 0 {
+			m.jobFilterNot = !m.jobFilterNot
+			m.jobIdx = 0
+			m.jobScroll = 0
+			return m, m.loadJobsCmd()
+		}
+		if m.tab == tabCompanies && m.compATSIdx > 0 {
+			m.compATSNot = !m.compATSNot
+			m.compIdx = 0
+			m.compScroll = 0
+			return m, m.loadCompaniesCmd()
+		}
 		return m, nil
 	case "esc":
 		// Clear active search if any.
@@ -659,15 +675,27 @@ func (m Model) handleEditCareerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleFilterMenuKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	maxItems := len(jobFilterLabels)
+	// Index 0 is the "NOT (invert filter)" toggle in both tabs.
+	maxItems := 1 + len(jobFilterLabels)
 	if m.tab == tabCompanies {
-		maxItems = len(companyStatusLabels) + len(companyATSOptions)
+		maxItems = 1 + len(companyStatusLabels) + len(companyATSOptions)
 	}
 
 	switch msg.String() {
 	case "esc", "f", "q":
 		m.mode = modeNormal
 		return m, nil
+	case "!":
+		if m.tab == tabJobs {
+			m.jobFilterNot = !m.jobFilterNot
+			m.jobIdx = 0
+			m.jobScroll = 0
+			return m, m.loadJobsCmd()
+		}
+		m.compATSNot = !m.compATSNot
+		m.compIdx = 0
+		m.compScroll = 0
+		return m, m.loadCompaniesCmd()
 	case "j", "down":
 		if m.filterMenuIdx < maxItems-1 {
 			m.filterMenuIdx++
@@ -677,17 +705,37 @@ func (m Model) handleFilterMenuKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.filterMenuIdx--
 		}
 	case "enter", " ":
+		if m.filterMenuIdx == 0 {
+			if m.tab == tabJobs {
+				m.jobFilterNot = !m.jobFilterNot
+				m.jobIdx = 0
+				m.jobScroll = 0
+				return m, m.loadJobsCmd()
+			}
+			m.compATSNot = !m.compATSNot
+			m.compIdx = 0
+			m.compScroll = 0
+			return m, m.loadCompaniesCmd()
+		}
+
 		m.mode = modeNormal
+		idx := m.filterMenuIdx - 1
 		if m.tab == tabJobs {
-			m.jobFilterIdx = m.filterMenuIdx
+			m.jobFilterIdx = idx
+			if idx == 0 {
+				m.jobFilterNot = false
+			}
 			m.jobIdx = 0
 			m.jobScroll = 0
 			return m, m.loadJobsCmd()
 		}
-		if m.filterMenuIdx < len(companyStatusLabels) {
-			m.compStatusIdx = m.filterMenuIdx
+		if idx < len(companyStatusLabels) {
+			m.compStatusIdx = idx
 		} else {
-			m.compATSIdx = m.filterMenuIdx - len(companyStatusLabels)
+			m.compATSIdx = idx - len(companyStatusLabels)
+			if m.compATSIdx == 0 {
+				m.compATSNot = false
+			}
 		}
 		m.compIdx = 0
 		m.compScroll = 0
@@ -699,7 +747,7 @@ func (m Model) handleFilterMenuKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // --- Async Commands ---
 
 func (m Model) loadJobsCmd() tea.Cmd {
-	opts := db.ListJobsOptions{}
+	opts := db.ListJobsOptions{Negate: m.jobFilterNot}
 	switch m.jobFilterIdx {
 	case 1:
 		opts.BTSignal = "EXPLICIT"
@@ -728,7 +776,8 @@ func (m Model) loadJobsCmd() tea.Cmd {
 
 func (m Model) loadCompaniesCmd() tea.Cmd {
 	opts := db.ListCompaniesOptions{
-		ATSType: companyATSOptions[m.compATSIdx],
+		ATSType:   companyATSOptions[m.compATSIdx],
+		NegateATS: m.compATSNot,
 	}
 	switch m.compStatusIdx {
 	case 1:
