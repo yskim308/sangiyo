@@ -77,5 +77,36 @@ CREATE INDEX IF NOT EXISTS idx_companies_normalized_name
 	if _, err := s.sqlDB.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("apply sqlite schema: %w", err)
 	}
+
+	// Incremental column migrations for existing databases.
+	alterStmts := []string{
+		`ALTER TABLE companies ADD COLUMN career_url_source TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE companies ADD COLUMN career_checked_at DATETIME`,
+	}
+	for _, stmt := range alterStmts {
+		if _, err := s.sqlDB.ExecContext(ctx, stmt); err != nil {
+			// Ignore "duplicate column name" if already migrated.
+			if !isDuplicateColumnErr(err) {
+				return fmt.Errorf("migrate sqlite (%s): %w", stmt, err)
+			}
+		}
+	}
 	return nil
+}
+
+func isDuplicateColumnErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return len(msg) > 0 && (contains(msg, "duplicate column name") || contains(msg, "already exists"))
+}
+
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
 }
