@@ -7,9 +7,9 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
 
 	"sangiyo/internal/company"
 	"sangiyo/internal/config"
@@ -155,10 +155,10 @@ type Model struct {
 	totalComps int
 }
 
-// Run launches the interactive Bubble Tea TUI.
+// Run launches the interactive Bubble Tea v2 TUI.
 func Run(cfg config.Config, store *db.Store) error {
 	m := NewModel(cfg, store)
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m)
 	_, err := p.Run()
 	return err
 }
@@ -168,10 +168,12 @@ func NewModel(cfg config.Config, store *db.Store) Model {
 	si := textinput.New()
 	si.Placeholder = "Type to search... (Enter to apply, Esc to cancel)"
 	si.CharLimit = 100
+	si.SetVirtualCursor(false) // use real hardware cursor so CJK/Korean IME preedit renders inline
 
 	ci := textinput.New()
 	ci.Placeholder = "https://company.greetinghr.com/... (Enter to save & lock)"
 	ci.CharLimit = 300
+	ci.SetVirtualCursor(false)
 
 	return Model{
 		cfg:          cfg,
@@ -179,8 +181,8 @@ func NewModel(cfg config.Config, store *db.Store) Model {
 		tab:          tabJobs,
 		mode:         modeNormal,
 		jobCounts:    make(map[int64]int),
-		jobViewport:  viewport.New(60, 20),
-		compViewport: viewport.New(60, 20),
+		jobViewport:  viewport.New(viewport.WithWidth(60), viewport.WithHeight(20)),
+		compViewport: viewport.New(viewport.WithWidth(60), viewport.WithHeight(20)),
 		searchInput:  si,
 		careerInput:  ci,
 		statusMsg:    "Ready. Press ? for keybindings.",
@@ -273,14 +275,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.setStatus(fmt.Sprintf("Locked %s -> %s [%s]", msg.companyName, msg.url, msg.ats))
 		return m, m.loadCompaniesCmd()
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	}
 
 	return m, nil
 }
 
-func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// Always allow Ctrl+C to quit.
 	if msg.String() == "ctrl+c" {
 		return m, tea.Quit
@@ -365,7 +367,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m.handleCompaniesKey(msg)
 }
 
-func (m Model) handleJobsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleJobsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "j", "down":
 		if m.jobIdx < len(m.jobs)-1 {
@@ -400,9 +402,9 @@ func (m Model) handleJobsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.maybeFetchSelectedJobDesc()
 		}
 	case "J", "ctrl+d", "pgdown":
-		m.jobViewport.HalfViewDown()
+		m.jobViewport.HalfPageDown()
 	case "K", "ctrl+u", "pgup":
-		m.jobViewport.HalfViewUp()
+		m.jobViewport.HalfPageUp()
 	case "]":
 		m.jobFilterIdx = (m.jobFilterIdx + 1) % len(jobFilterLabels)
 		m.jobIdx = 0
@@ -472,7 +474,7 @@ func (m Model) handleJobsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) handleCompaniesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleCompaniesKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "j", "down":
 		if m.compIdx < len(m.companies)-1 {
@@ -507,9 +509,9 @@ func (m Model) handleCompaniesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.loadSelectedCompanyJobsCmd()
 		}
 	case "J", "ctrl+d", "pgdown":
-		m.compViewport.HalfViewDown()
+		m.compViewport.HalfPageDown()
 	case "K", "ctrl+u", "pgup":
-		m.compViewport.HalfViewUp()
+		m.compViewport.HalfPageUp()
 	case "]":
 		m.compStatusIdx = (m.compStatusIdx + 1) % len(companyStatusLabels)
 		m.compIdx = 0
@@ -583,7 +585,7 @@ func (m Model) handleCompaniesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		m.mode = modeNormal
@@ -627,7 +629,7 @@ func (m Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m Model) handleEditCareerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleEditCareerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		m.mode = modeNormal
@@ -649,7 +651,7 @@ func (m Model) handleEditCareerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m Model) handleFilterMenuKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleFilterMenuKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	maxItems := len(jobFilterLabels)
 	if m.tab == tabCompanies {
 		maxItems = len(companyStatusLabels) + len(companyATSOptions)
@@ -878,10 +880,10 @@ func (m *Model) rightPaneWidth() int {
 func (m *Model) resizeViewports() {
 	rw := max(20, m.rightPaneWidth()-4)
 	rh := max(5, m.listHeight())
-	m.jobViewport.Width = rw
-	m.jobViewport.Height = rh
-	m.compViewport.Width = rw
-	m.compViewport.Height = rh
+	m.jobViewport.SetWidth(rw)
+	m.jobViewport.SetHeight(rh)
+	m.compViewport.SetWidth(rw)
+	m.compViewport.SetHeight(rh)
 }
 
 func (m *Model) ensureJobVisible() {

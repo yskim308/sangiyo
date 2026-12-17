@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
-func (m Model) View() string {
+func (m Model) View() tea.View {
 	if m.width == 0 || m.height == 0 {
-		return "Loading sangiyo..."
+		v := tea.NewView("Loading sangiyo...")
+		v.AltScreen = true
+		return v
 	}
 
 	header := m.renderHeader()
@@ -19,15 +22,37 @@ func (m Model) View() string {
 
 	screen := lipgloss.JoinVertical(lipgloss.Left, header, filterBar, body, footer)
 
+	var v tea.View
 	switch m.mode {
 	case modeFilterMenu:
-		return m.overlayModal(m.renderFilterMenu())
+		v = tea.NewView(m.overlayModal(m.renderFilterMenu()))
 	case modeHelp:
-		return m.overlayModal(m.renderHelpModal())
+		v = tea.NewView(m.overlayModal(m.renderHelpModal()))
 	case modeEditCareer:
-		return m.overlayModal(m.renderEditCareerModal())
+		modal := m.renderEditCareerModal()
+		v = tea.NewView(m.overlayModal(modal))
+		if cur := m.careerInput.Cursor(); cur != nil {
+			modalW := lipgloss.Width(modal)
+			modalH := lipgloss.Height(modal)
+			offsetX := max(0, (m.width-modalW)/2) + 3  // border(1) + left pad(2)
+			offsetY := max(0, (m.height-modalH)/2) + 4 // border(1) + top pad(1) + title(1) + blank(1)
+			cur.Position.X += offsetX
+			cur.Position.Y += offsetY
+			v.Cursor = cur
+		}
+	default:
+		v = tea.NewView(screen)
+		if m.mode == modeSearch {
+			if cur := m.searchInput.Cursor(); cur != nil {
+				cur.Position.X += 9 // left pad(1) + "Search: "(8)
+				cur.Position.Y += 1 // below header(1)
+				v.Cursor = cur
+			}
+		}
 	}
-	return screen
+
+	v.AltScreen = true
+	return v
 }
 
 func (m Model) renderHeader() string {
