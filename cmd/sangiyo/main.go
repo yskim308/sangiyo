@@ -16,6 +16,7 @@ import (
 	"sangiyo/internal/db"
 	"sangiyo/internal/discover"
 	"sangiyo/internal/ingest"
+	"sangiyo/internal/jobs"
 	"sangiyo/internal/mma"
 )
 
@@ -38,6 +39,10 @@ func main() {
 		err = runSetCareer(ctx, os.Args[2:])
 	case "list-companies":
 		err = runListCompanies(ctx, os.Args[2:])
+	case "sync-jobs":
+		err = runSyncJobs(ctx, os.Args[2:])
+	case "list-jobs":
+		err = runListJobs(ctx, os.Args[2:])
 	case "-h", "--help", "help":
 		printUsage()
 		return
@@ -61,6 +66,8 @@ Usage:
   sangiyo discover [flags]         Crawl company homepages to find career URLs & ATS
   sangiyo set-career [flags]       Manually set & lock a company's career URL
   sangiyo list-companies [flags]   Inspect stored companies (supports --unmatched, --ats)
+  sangiyo sync-jobs [flags]        Scrape jobs from MMA API + Tier-1 ATS boards
+  sangiyo list-jobs [flags]        Inspect scraped jobs (supports --bt, --junior, --search)
 
 Run "sangiyo <command> -h" for command-specific flags.`)
 }
@@ -360,4 +367,122 @@ func printATSSummary(summary map[string]int) {
 	for _, p := range pairs {
 		fmt.Printf("  %-14s %d\n", p.k, p.v)
 	}
+}
+
+func runSyncJobs(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("sync-jobs", flag.ContinueOnError)
+	workers := fs.Int("workers", 10, "Concurrent ATS scraper workers")
+	noMMA := fs.Bool("no-mma", false, "Skip official MMA jobs API (CyJeongBo/list)")
+	dbPath := fs.String("db", "", "SQLite database path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if *dbPath != "" {
+		cfg.DBPath = *dbPath
+	}
+
+	store, err := db.Open(cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	var mmaClient *jobs.MMAClient
+	includeMMA := !*noMMA && cfg.JobsAPIKey != "" && cfg.JobsURL != ""
+	if includeMMA {
+		mmaClient = jobs.NewMMAClient(cfg.JobsURL, cfg.JobsAPIKey)
+	}
+
+	registry := jobs.NewDefaultRegistry()
+	res, err := ingest.SyncJobs(ctx, store, mmaClient, registry, ingest.SyncJobsOptions{
+		IncludeMMA:   includeMMA,
+		ServiceType:  "산업기능요원",
+		IndustryCode: "11111",
+		Workers:      *workers,
+	}, func(p ingest.JobSyncProgress) {
+		fmt.Printf("\r  Synced %d/%d | jobs %d (new %d) | errors %d   ",
+			p.Done, p.Total, p.TotalJobs, p.NewJobs, p.Errors)
+	})
+	fmt.Println()
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("Job sync complete: scanned %d ATS boards -> %d jobs (%d new, %d updated, %d errors)\n",
+		res.CompaniesScanned, res.JobsFetched, res.NewJobs, res.UpdatedJobs, res.Errors)
+
+	summary, err := store.JobSummary(ctx)
+	if err == nil && len(summary) > 0 {
+		fmt.Println("\nJobs by source (all in DB):")
+		type kv struct {
+			k string
+			v int
+		}
+		var pairs []kv
+		for k, v := range summary {
+			pairs = append(pairs, kv{k: k, v: v})
+		}
+		sort.Slice(pairs, func(i, j int) bool { return pairs[i].v > pairs[j].v })
+		for _, p := range pairs {
+			fmt.Printf("  %-14s %d\n", p.k, p.v)
+		}
+	}
+	return nil
+}
+
+func runListJobs(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("list-jobs", flag.ContinueOnError)
+	bt := fs.String("bt", "", "Filter by 병특 signal: EXPLICIT or INFERRED")
+	junior := fs.Bool("junior", false, "Only show junior-eligible jobs")
+	source := fs.String("source", "", "Filter by source (mma, greeting, ninehire, greenhouse, lever, ashby)")
+	search := fs.String("search", "", "Search title/company/department")
+	limit := fs.Int("limit", 30, "Maximum rows to display (0 = all)")
+	dbPath := fs.String("db", "", "SQLite database path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if *dbPath != "" {
+		cfg.DBPath = *dbPath
+	}
+
+	store, err := db.Open(cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	list, err := store.ListJobs(ctx, db.ListJobsOptions{
+		Search:     *search,
+		Source:     *source,
+		BTSignal:   *bt,
+		JuniorOnly: *junior,
+		Limit:      *limit,
+	})
+	if err != nil {
+		return err
+	}
+
+	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tBT\tJR\tSOURCE\tCOMPANY\tTITLE\tEXP")
+	for _, j := range list {
+		jr := ""
+		if j.IsJunior {
+			jr = "Y"
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			j.ID, j.BTSignal, jr, j.Source, j.CompanyName, j.Title, j.Experience)
+	}
+	_ = w.Flush()
+	fmt.Printf("\nShowing %d jobs.\n", len(list))
+	return nil
 }

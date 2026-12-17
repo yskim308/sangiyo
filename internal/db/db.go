@@ -73,6 +73,31 @@ CREATE INDEX IF NOT EXISTS idx_companies_service_industry
     ON companies(service_type, industry_code);
 CREATE INDEX IF NOT EXISTS idx_companies_normalized_name
     ON companies(normalized_name);
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id      INTEGER,
+    company_name    TEXT NOT NULL,
+    source          TEXT NOT NULL,
+    external_id     TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    url             TEXT NOT NULL,
+    department      TEXT NOT NULL DEFAULT '',
+    location        TEXT NOT NULL DEFAULT '',
+    experience      TEXT NOT NULL DEFAULT '',
+    is_junior       INTEGER NOT NULL DEFAULT 0,
+    bt_signal       TEXT NOT NULL DEFAULT 'NONE',
+    deadline        TEXT NOT NULL DEFAULT '',
+    description     TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'new',
+    first_seen_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(source, external_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+CREATE INDEX IF NOT EXISTS idx_jobs_bt_junior ON jobs(bt_signal, is_junior);
+CREATE INDEX IF NOT EXISTS idx_jobs_company_id ON jobs(company_id);
 `
 	if _, err := s.sqlDB.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("apply sqlite schema: %w", err)
