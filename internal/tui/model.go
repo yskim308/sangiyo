@@ -18,6 +18,7 @@ import (
 	"sangiyo/internal/ingest"
 	"sangiyo/internal/jobs"
 	"sangiyo/internal/mma"
+	"sangiyo/internal/search"
 )
 
 type activeTab int
@@ -114,6 +115,7 @@ type Model struct {
 	mode inputMode
 
 	// Jobs state
+	allJobs      []db.Job
 	jobs         []db.Job
 	jobIdx       int
 	jobScroll    int
@@ -123,6 +125,7 @@ type Model struct {
 	loadingDesc  int64
 
 	// Companies state
+	allCompanies     []db.Company
 	companies        []db.Company
 	jobCounts        map[int64]int
 	compIdx          int
@@ -133,6 +136,9 @@ type Model struct {
 	compViewport     viewport.Model
 	selectedCompID   int64
 	selectedCompJobs []db.Job
+
+	// Saved search before entering modeSearch (restored on Esc)
+	prevSearch string
 
 	// Filter menu cursor
 	filterMenuIdx int
@@ -199,15 +205,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setErr(msg.err)
 			return m, nil
 		}
-		m.jobs = msg.jobs
-		if m.jobFilterIdx == 0 && m.jobSearch == "" {
+		m.allJobs = msg.jobs
+		if m.jobFilterIdx == 0 {
 			m.totalJobs = len(msg.jobs)
 		}
-		if m.jobIdx >= len(m.jobs) {
-			m.jobIdx = max(0, len(m.jobs)-1)
-		}
-		m.ensureJobVisible()
-		m.refreshDetailViewport()
+		m.applyJobSearch()
 		return m, m.maybeFetchSelectedJobDesc()
 
 	case companiesLoadedMsg:
@@ -215,18 +217,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setErr(msg.err)
 			return m, nil
 		}
-		m.companies = msg.companies
+		m.allCompanies = msg.companies
 		if msg.jobCounts != nil {
 			m.jobCounts = msg.jobCounts
 		}
-		if m.compStatusIdx == 0 && m.compATSIdx == 0 && m.compSearch == "" {
+		if m.compStatusIdx == 0 && m.compATSIdx == 0 {
 			m.totalComps = len(msg.companies)
 		}
-		if m.compIdx >= len(m.companies) {
-			m.compIdx = max(0, len(m.companies)-1)
-		}
-		m.ensureCompVisible()
-		m.refreshDetailViewport()
+		m.applyCompanySearch()
 		return m, m.loadSelectedCompanyJobsCmd()
 
 	case compJobsLoadedMsg:
@@ -242,6 +240,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.loadingDesc = 0
 		}
 		if msg.err == nil && msg.desc != "" {
+			for i := range m.allJobs {
+				if m.allJobs[i].ID == msg.jobID {
+					m.allJobs[i].Description = msg.desc
+					break
+				}
+			}
 			for i := range m.jobs {
 				if m.jobs[i].ID == msg.jobID {
 					m.jobs[i].Description = msg.desc
@@ -325,8 +329,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "/":
 		m.mode = modeSearch
 		if m.tab == tabJobs {
+			m.prevSearch = m.jobSearch
 			m.searchInput.SetValue(m.jobSearch)
 		} else {
+			m.prevSearch = m.compSearch
 			m.searchInput.SetValue(m.compSearch)
 		}
 		m.searchInput.CursorEnd()
@@ -340,13 +346,15 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Clear active search if any.
 		if m.tab == tabJobs && m.jobSearch != "" {
 			m.jobSearch = ""
+			m.applyJobSearch()
 			m.setStatus("Cleared job search.")
-			return m, m.loadJobsCmd()
+			return m, m.maybeFetchSelectedJobDesc()
 		}
 		if m.tab == tabCompanies && m.compSearch != "" {
 			m.compSearch = ""
+			m.applyCompanySearch()
 			m.setStatus("Cleared company search.")
-			return m, m.loadCompaniesCmd()
+			return m, m.loadSelectedCompanyJobsCmd()
 		}
 		return m, nil
 	}
@@ -580,24 +588,42 @@ func (m Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.mode = modeNormal
 		m.searchInput.Blur()
-		return m, nil
+		if m.tab == tabJobs {
+			m.jobSearch = m.prevSearch
+			m.applyJobSearch()
+			return m, m.maybeFetchSelectedJobDesc()
+		}
+		m.compSearch = m.prevSearch
+		m.applyCompanySearch()
+		return m, m.loadSelectedCompanyJobsCmd()
 	case "enter":
 		val := strings.TrimSpace(m.searchInput.Value())
 		m.mode = modeNormal
 		m.searchInput.Blur()
 		if m.tab == tabJobs {
 			m.jobSearch = val
-			m.jobIdx = 0
-			m.jobScroll = 0
-			return m, m.loadJobsCmd()
+			m.applyJobSearch()
+			return m, m.maybeFetchSelectedJobDesc()
 		}
+		m.compSearch = val
+		m.applyCompanySearch()
+		return m, m.loadSelectedCompanyJobsCmd()
+	}
+
+	var cmd tea.Cmd
+	m.searchInput, cmd = m.searchInput.Update(msg)
+	val := strings.TrimSpace(m.searchInput.Value())
+	if m.tab == tabJobs {
+		m.jobSearch = val
+		m.jobIdx = 0
+		m.jobScroll = 0
+		m.applyJobSearch()
+	} else {
 		m.compSearch = val
 		m.compIdx = 0
 		m.compScroll = 0
-		return m, m.loadCompaniesCmd()
+		m.applyCompanySearch()
 	}
-	var cmd tea.Cmd
-	m.searchInput, cmd = m.searchInput.Update(msg)
 	return m, cmd
 }
 
@@ -664,7 +690,7 @@ func (m Model) handleFilterMenuKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // --- Async Commands ---
 
 func (m Model) loadJobsCmd() tea.Cmd {
-	opts := db.ListJobsOptions{Search: m.jobSearch}
+	opts := db.ListJobsOptions{}
 	switch m.jobFilterIdx {
 	case 1:
 		opts.BTSignal = "EXPLICIT"
@@ -689,7 +715,6 @@ func (m Model) loadJobsCmd() tea.Cmd {
 
 func (m Model) loadCompaniesCmd() tea.Cmd {
 	opts := db.ListCompaniesOptions{
-		Search:  m.compSearch,
 		ATSType: companyATSOptions[m.compATSIdx],
 	}
 	switch m.compStatusIdx {
@@ -711,6 +736,26 @@ func (m Model) loadCompaniesCmd() tea.Cmd {
 		counts, _ := store.JobCountsByCompany(context.Background())
 		return companiesLoadedMsg{companies: list, jobCounts: counts}
 	}
+}
+
+func (m *Model) applyJobSearch() {
+	m.jobs = search.FilterJobs(m.allJobs, m.jobSearch)
+	if m.jobIdx >= len(m.jobs) {
+		m.jobIdx = max(0, len(m.jobs)-1)
+	}
+	m.ensureJobVisible()
+	m.jobViewport.GotoTop()
+	m.refreshDetailViewport()
+}
+
+func (m *Model) applyCompanySearch() {
+	m.companies = search.FilterCompanies(m.allCompanies, m.compSearch)
+	if m.compIdx >= len(m.companies) {
+		m.compIdx = max(0, len(m.companies)-1)
+	}
+	m.ensureCompVisible()
+	m.compViewport.GotoTop()
+	m.refreshDetailViewport()
 }
 
 func (m Model) loadSelectedCompanyJobsCmd() tea.Cmd {

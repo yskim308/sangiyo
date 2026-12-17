@@ -18,6 +18,7 @@ import (
 	"sangiyo/internal/ingest"
 	"sangiyo/internal/jobs"
 	"sangiyo/internal/mma"
+	"sangiyo/internal/search"
 	"sangiyo/internal/tui"
 )
 
@@ -318,7 +319,7 @@ func runSetCareer(ctx context.Context, args []string) error {
 
 func runListCompanies(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("list-companies", flag.ContinueOnError)
-	search := fs.String("search", "", "Filter by company name substring")
+	searchFlag := fs.String("search", "", "Fuzzy/multi-token search by company name, region, or ATS")
 	region := fs.String("region", "", "Filter by region/address substring")
 	ats := fs.String("ats", "", "Filter by ATS type (e.g. greeting, ninehire, greenhouse, custom)")
 	unmatched := fs.Bool("unmatched", false, "Only show companies without a career URL")
@@ -343,14 +344,18 @@ func runListCompanies(ctx context.Context, args []string) error {
 	defer store.Close()
 
 	companies, err := store.ListCompanies(ctx, db.ListCompaniesOptions{
-		Search:        *search,
 		Region:        *region,
 		ATSType:       *ats,
 		UnmatchedOnly: *unmatched,
-		Limit:         *limit,
 	})
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(*searchFlag) != "" {
+		companies = search.FilterCompanies(companies, *searchFlag)
+	}
+	if *limit > 0 && len(companies) > *limit {
+		companies = companies[:*limit]
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
@@ -471,7 +476,7 @@ func runListJobs(ctx context.Context, args []string) error {
 	bt := fs.String("bt", "", "Filter by 병특 signal: EXPLICIT or INFERRED")
 	junior := fs.Bool("junior", false, "Only show junior-eligible jobs")
 	source := fs.String("source", "", "Filter by source (mma, greeting, ninehire, greenhouse, lever, ashby)")
-	search := fs.String("search", "", "Search title/company/department")
+	searchFlag := fs.String("search", "", "Fuzzy/multi-token search across title, company, department, location, description")
 	limit := fs.Int("limit", 30, "Maximum rows to display (0 = all)")
 	dbPath := fs.String("db", "", "SQLite database path")
 	if err := fs.Parse(args); err != nil {
@@ -493,14 +498,18 @@ func runListJobs(ctx context.Context, args []string) error {
 	defer store.Close()
 
 	list, err := store.ListJobs(ctx, db.ListJobsOptions{
-		Search:     *search,
 		Source:     *source,
 		BTSignal:   *bt,
 		JuniorOnly: *junior,
-		Limit:      *limit,
 	})
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(*searchFlag) != "" {
+		list = search.FilterJobs(list, *searchFlag)
+	}
+	if *limit > 0 && len(list) > *limit {
+		list = list[:*limit]
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
