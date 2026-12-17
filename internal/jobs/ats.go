@@ -490,6 +490,7 @@ func (g *GreenhouseScraper) ScrapeCompany(ctx context.Context, c db.Company) ([]
 			Location:    strings.TrimSpace(j.Location.Name),
 			IsJunior:    isJunior,
 			BTSignal:    btSignal,
+			Description: CleanHTMLText(j.Content),
 		})
 	}
 	return out, nil
@@ -547,6 +548,7 @@ func (l *LeverScraper) ScrapeCompany(ctx context.Context, c db.Company) ([]db.Jo
 			Experience:  strings.TrimSpace(j.Categories.Commitment),
 			IsJunior:    isJunior,
 			BTSignal:    btSignal,
+			Description: strings.TrimSpace(j.DescriptionPlain),
 		})
 	}
 	return out, nil
@@ -608,6 +610,7 @@ func (a *AshbyScraper) ScrapeCompany(ctx context.Context, c db.Company) ([]db.Jo
 			Experience:  strings.TrimSpace(j.EmploymentType),
 			IsJunior:    isJunior,
 			BTSignal:    btSignal,
+			Description: strings.TrimSpace(j.DescriptionPlain),
 		})
 	}
 	return out, nil

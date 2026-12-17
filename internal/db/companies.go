@@ -37,7 +37,10 @@ type ListCompaniesOptions struct {
 	Search        string
 	Region        string
 	ATSType       string
+	MatchedOnly   bool
 	UnmatchedOnly bool
+	ManualOnly    bool
+	HiddenOnly    bool
 	IncludeHidden bool
 	Limit         int
 }
@@ -113,13 +116,15 @@ func (s *Store) ListCompanies(ctx context.Context, opts ListCompaniesOptions) ([
 	var where []string
 	var args []any
 
-	if !opts.IncludeHidden {
+	if opts.HiddenOnly {
+		where = append(where, "hidden = 1")
+	} else if !opts.IncludeHidden {
 		where = append(where, "hidden = 0")
 	}
 	if q := strings.TrimSpace(opts.Search); q != "" {
-		where = append(where, "(normalized_name LIKE ? OR raw_name LIKE ?)")
+		where = append(where, "(normalized_name LIKE ? OR raw_name LIKE ? OR region LIKE ? OR address LIKE ?)")
 		like := "%" + q + "%"
-		args = append(args, like, like)
+		args = append(args, like, like, like, like)
 	}
 	if reg := strings.TrimSpace(opts.Region); reg != "" {
 		where = append(where, "(region LIKE ? OR address LIKE ?)")
@@ -130,8 +135,14 @@ func (s *Store) ListCompanies(ctx context.Context, opts ListCompaniesOptions) ([
 		where = append(where, "ats_type = ?")
 		args = append(args, ats)
 	}
+	if opts.MatchedOnly {
+		where = append(where, "career_url != ''")
+	}
 	if opts.UnmatchedOnly {
 		where = append(where, "career_url = ''")
+	}
+	if opts.ManualOnly {
+		where = append(where, "career_url_source = 'manual'")
 	}
 
 	query := companySelectCols + ` FROM companies`
@@ -190,6 +201,16 @@ SET career_url        = ?,
     updated_at        = CURRENT_TIMESTAMP
 WHERE id = ?
 `, careerURL, atsType, source, companyID)
+	return err
+}
+
+// SetCompanyHidden hides or unhides a company in the TUI.
+func (s *Store) SetCompanyHidden(ctx context.Context, companyID int64, hidden bool) error {
+	val := 0
+	if hidden {
+		val = 1
+	}
+	_, err := s.sqlDB.ExecContext(ctx, `UPDATE companies SET hidden = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, val, companyID)
 	return err
 }
 

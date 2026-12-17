@@ -18,12 +18,16 @@ import (
 	"sangiyo/internal/ingest"
 	"sangiyo/internal/jobs"
 	"sangiyo/internal/mma"
+	"sangiyo/internal/tui"
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		printUsage()
-		os.Exit(1)
+		if err := runTUI(nil); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -31,6 +35,8 @@ func main() {
 
 	var err error
 	switch os.Args[1] {
+	case "tui":
+		err = runTUI(os.Args[2:])
 	case "sync-companies":
 		err = runSyncCompanies(ctx, os.Args[2:])
 	case "discover":
@@ -62,6 +68,7 @@ func printUsage() {
 	fmt.Println(`sangiyo — 병역지정업체(산업기능요원) job & company tracker
 
 Usage:
+  sangiyo                          Launch the interactive Bubble Tea TUI
   sangiyo sync-companies [flags]   Fetch and filter MMA companies into SQLite
   sangiyo discover [flags]         Crawl company homepages to find career URLs & ATS
   sangiyo set-career [flags]       Manually set & lock a company's career URL
@@ -70,6 +77,30 @@ Usage:
   sangiyo list-jobs [flags]        Inspect scraped jobs (supports --bt, --junior, --search)
 
 Run "sangiyo <command> -h" for command-specific flags.`)
+}
+
+func runTUI(args []string) error {
+	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
+	dbPath := fs.String("db", "", "SQLite database path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if *dbPath != "" {
+		cfg.DBPath = *dbPath
+	}
+
+	store, err := db.Open(cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	return tui.Run(cfg, store)
 }
 
 func runSyncCompanies(ctx context.Context, args []string) error {

@@ -207,6 +207,71 @@ func (s *Store) UpdateJobStatus(ctx context.Context, jobID int64, status string)
 	return err
 }
 
+// UpdateJobDescription caches a lazily fetched job description in SQLite.
+func (s *Store) UpdateJobDescription(ctx context.Context, jobID int64, description string) error {
+	_, err := s.sqlDB.ExecContext(ctx, `UPDATE jobs SET description = ? WHERE id = ?`, description, jobID)
+	return err
+}
+
+// JobCountsByCompany returns the number of non-dismissed jobs per company_id.
+func (s *Store) JobCountsByCompany(ctx context.Context) (map[int64]int, error) {
+	rows, err := s.sqlDB.QueryContext(ctx, `
+SELECT company_id, COUNT(*)
+FROM jobs
+WHERE company_id IS NOT NULL AND status != 'dismissed'
+GROUP BY company_id
+`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[int64]int)
+	for rows.Next() {
+		var cid int64
+		var cnt int
+		if err := rows.Scan(&cid, &cnt); err != nil {
+			return nil, err
+		}
+		out[cid] = cnt
+	}
+	return out, rows.Err()
+}
+
+// ListJobsByCompany returns non-dismissed jobs belonging to a specific company.
+func (s *Store) ListJobsByCompany(ctx context.Context, companyID int64) ([]Job, error) {
+	rows, err := s.sqlDB.QueryContext(ctx, `
+SELECT id, COALESCE(company_id, 0), company_name, source, external_id,
+       title, url, department, location, experience,
+       is_junior, bt_signal, deadline, description,
+       status, first_seen_at, last_seen_at
+FROM jobs
+WHERE company_id = ? AND status != 'dismissed'
+ORDER BY CASE bt_signal WHEN 'EXPLICIT' THEN 0 WHEN 'INFERRED' THEN 1 ELSE 2 END, id DESC
+`, companyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Job
+	for rows.Next() {
+		var j Job
+		var isJunior int
+		if err := rows.Scan(
+			&j.ID, &j.CompanyID, &j.CompanyName, &j.Source, &j.ExternalID,
+			&j.Title, &j.URL, &j.Department, &j.Location, &j.Experience,
+			&isJunior, &j.BTSignal, &j.Deadline, &j.Description,
+			&j.Status, &j.FirstSeenAt, &j.LastSeenAt,
+		); err != nil {
+			return nil, err
+		}
+		j.IsJunior = isJunior != 0
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
 // JobSummary returns counts grouped by source.
 func (s *Store) JobSummary(ctx context.Context) (map[string]int, error) {
 	rows, err := s.sqlDB.QueryContext(ctx, `SELECT source, COUNT(*) FROM jobs GROUP BY source`)
