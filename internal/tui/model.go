@@ -40,7 +40,7 @@ const (
 
 var jobFilterLabels = []string{
 	"All",
-	"Explicit 병특",
+	"Explicit",
 	"Junior",
 	"New",
 	"Saved",
@@ -69,14 +69,17 @@ var companyATSOptions = []string{
 
 // Messages returned by async Bubble Tea commands.
 type jobsLoadedMsg struct {
-	jobs []db.Job
-	err  error
+	jobs   []db.Job
+	counts db.JobCounts
+	err    error
 }
 
 type companiesLoadedMsg struct {
-	companies []db.Company
-	jobCounts map[int64]int
-	err       error
+	companies  []db.Company
+	jobCounts  map[int64]int
+	compCounts db.CompanyCounts
+	atsCounts  map[string]int
+	err        error
 }
 
 type compJobsLoadedMsg struct {
@@ -151,6 +154,9 @@ type Model struct {
 	syncing    bool
 	statusMsg  string
 	statusErr  bool
+	jobCountsTab  db.JobCounts
+	compCountsTab db.CompanyCounts
+	atsCounts     map[string]int
 	totalJobs  int
 	totalComps int
 }
@@ -208,9 +214,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.allJobs = msg.jobs
-		if m.jobFilterIdx == 0 {
-			m.totalJobs = len(msg.jobs)
-		}
+		m.jobCountsTab = msg.counts
+		m.totalJobs = msg.counts.All
 		m.applyJobSearch()
 		return m, m.maybeFetchSelectedJobDesc()
 
@@ -223,9 +228,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.jobCounts != nil {
 			m.jobCounts = msg.jobCounts
 		}
-		if m.compStatusIdx == 0 && m.compATSIdx == 0 {
-			m.totalComps = len(msg.companies)
+		m.compCountsTab = msg.compCounts
+		if msg.atsCounts != nil {
+			m.atsCounts = msg.atsCounts
 		}
+		m.totalComps = msg.compCounts.All
 		m.applyCompanySearch()
 		return m, m.loadSelectedCompanyJobsCmd()
 
@@ -711,7 +718,11 @@ func (m Model) loadJobsCmd() tea.Cmd {
 	store := m.store
 	return func() tea.Msg {
 		list, err := store.ListJobs(context.Background(), opts)
-		return jobsLoadedMsg{jobs: list, err: err}
+		if err != nil {
+			return jobsLoadedMsg{err: err}
+		}
+		counts, _ := store.JobFilterCounts(context.Background())
+		return jobsLoadedMsg{jobs: list, counts: counts}
 	}
 }
 
@@ -736,7 +747,14 @@ func (m Model) loadCompaniesCmd() tea.Cmd {
 			return companiesLoadedMsg{err: err}
 		}
 		counts, _ := store.JobCountsByCompany(context.Background())
-		return companiesLoadedMsg{companies: list, jobCounts: counts}
+		compCounts, _ := store.CompanyFilterCounts(context.Background())
+		atsCounts, _ := store.ATSSummary(context.Background())
+		return companiesLoadedMsg{
+			companies:  list,
+			jobCounts:  counts,
+			compCounts: compCounts,
+			atsCounts:  atsCounts,
+		}
 	}
 }
 
@@ -853,8 +871,8 @@ func (m Model) discoverCmd() tea.Cmd {
 // --- Helpers ---
 
 func (m *Model) listHeight() int {
-	// header(1) + filterbar(1) + borders(2) + footer(1) + padding(1)
-	h := m.height - 6
+	// header(1) + filterbar(1) + footer(1) = 3; body panes include their own top/bottom borders.
+	h := m.height - 3
 	if h < 5 {
 		return 5
 	}
@@ -870,7 +888,7 @@ func (m *Model) leftPaneWidth() int {
 }
 
 func (m *Model) rightPaneWidth() int {
-	w := m.width - m.leftPaneWidth() - 1
+	w := m.width - m.leftPaneWidth()
 	if w < 30 {
 		w = 30
 	}
@@ -879,7 +897,7 @@ func (m *Model) rightPaneWidth() int {
 
 func (m *Model) resizeViewports() {
 	rw := max(20, m.rightPaneWidth()-4)
-	rh := max(5, m.listHeight())
+	rh := max(3, m.listHeight()-2)
 	m.jobViewport.SetWidth(rw)
 	m.jobViewport.SetHeight(rh)
 	m.compViewport.SetWidth(rw)
@@ -887,7 +905,7 @@ func (m *Model) resizeViewports() {
 }
 
 func (m *Model) ensureJobVisible() {
-	visible := max(1, m.listHeight()-1)
+	visible := max(1, m.listHeight()-3)
 	if m.jobIdx < m.jobScroll {
 		m.jobScroll = m.jobIdx
 	} else if m.jobIdx >= m.jobScroll+visible {
@@ -896,7 +914,7 @@ func (m *Model) ensureJobVisible() {
 }
 
 func (m *Model) ensureCompVisible() {
-	visible := max(1, m.listHeight()-1)
+	visible := max(1, m.listHeight()-3)
 	if m.compIdx < m.compScroll {
 		m.compScroll = m.compIdx
 	} else if m.compIdx >= m.compScroll+visible {

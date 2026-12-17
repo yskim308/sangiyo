@@ -92,51 +92,54 @@ func (m Model) renderFilterBar() string {
 	var parts []string
 	if m.tab == tabJobs {
 		for i, lbl := range jobFilterLabels {
+			pill := fmt.Sprintf("%s (%d)", lbl, m.jobFilterCount(i))
 			if i == m.jobFilterIdx {
-				parts = append(parts, stylePillActive.Render(lbl))
+				parts = append(parts, stylePillActive.Render(pill))
 			} else {
-				parts = append(parts, stylePillInactive.Render(lbl))
+				parts = append(parts, stylePillInactive.Render(pill))
 			}
 		}
 		if m.jobSearch != "" {
-			parts = append(parts, styleLabel.Render(fmt.Sprintf(" /%s (Esc clear)", m.jobSearch)))
+			parts = append(parts, styleLabel.Render(fmt.Sprintf(" /%s (%d · Esc clear)", m.jobSearch, len(m.jobs))))
 		}
 	} else {
 		for i, lbl := range companyStatusLabels {
+			pill := fmt.Sprintf("%s (%d)", lbl, m.companyStatusCount(i))
 			if i == m.compStatusIdx {
-				parts = append(parts, stylePillActive.Render(lbl))
+				parts = append(parts, stylePillActive.Render(pill))
 			} else {
-				parts = append(parts, stylePillInactive.Render(lbl))
+				parts = append(parts, stylePillInactive.Render(pill))
 			}
 		}
 		ats := companyATSOptions[m.compATSIdx]
 		if ats != "" {
-			parts = append(parts, styleBadgeInferred.Render("ATS:"+ats))
+			parts = append(parts, styleBadgeInferred.Render(fmt.Sprintf("ATS:%s (%d)", ats, m.atsCounts[ats])))
 		}
 		if m.compSearch != "" {
-			parts = append(parts, styleLabel.Render(fmt.Sprintf(" /%s (Esc clear)", m.compSearch)))
+			parts = append(parts, styleLabel.Render(fmt.Sprintf(" /%s (%d · Esc clear)", m.compSearch, len(m.companies))))
 		}
 	}
 
-	return lipgloss.NewStyle().Width(m.width).Padding(0, 1).Render(strings.Join(parts, " "))
+	return lipgloss.NewStyle().Width(m.width).MaxHeight(1).Padding(0, 1).Render(strings.Join(parts, " "))
 }
 
 func (m Model) renderBody() string {
 	leftW := m.leftPaneWidth()
 	rightW := m.rightPaneWidth()
 	h := m.listHeight()
+	innerH := max(3, h-2)
 
 	var leftContent, rightContent string
 	if m.tab == tabJobs {
-		leftContent = m.renderJobsList(leftW-4, h)
+		leftContent = m.renderJobsList(leftW-4, innerH)
 		rightContent = m.jobViewport.View()
 	} else {
-		leftContent = m.renderCompaniesList(leftW-4, h)
+		leftContent = m.renderCompaniesList(leftW-4, innerH)
 		rightContent = m.compViewport.View()
 	}
 
-	leftPane := stylePane.Width(leftW - 2).Height(h).Render(leftContent)
-	rightPane := stylePane.Width(rightW - 2).Height(h).Render(rightContent)
+	leftPane := stylePane.Width(leftW).Height(h).MaxHeight(h).Render(leftContent)
+	rightPane := stylePane.Width(rightW).Height(h).MaxHeight(h).Render(rightContent)
 	return lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane)
 }
 
@@ -364,13 +367,27 @@ func (m Model) renderFooter() string {
 		hints = "j/k:Move  [/]:Status  f:Options  /:Search  e:SetURL  o:Open  h:Homepage  B:Hide  R:SyncMMA  D:Discover  Tab:Jobs  ?:Help  q:Quit"
 	}
 
-	status := styleStatusOK.Render(m.statusMsg)
+	avail := max(10, m.width-2)
+	statusText := m.statusMsg
 	if m.statusErr {
-		status = styleStatusErr.Render("Error: " + m.statusMsg)
+		statusText = "Error: " + statusText
+	}
+	// Reserve room for keybind hints so a long status message doesn't crowd them out.
+	maxStatus := max(16, avail/3)
+	statusTrimmed := strings.TrimSpace(padTruncate(statusText, maxStatus))
+	var statusStyled string
+	if m.statusErr {
+		statusStyled = styleStatusErr.Render(statusTrimmed)
+	} else {
+		statusStyled = styleStatusOK.Render(statusTrimmed)
 	}
 
-	line := status + "  " + styleMuted.Render("│") + "  " + hints
-	return styleFooter.Width(m.width).Render(padTruncate(line, m.width-2))
+	sep := "  │  "
+	rem := max(0, avail-lipgloss.Width(statusStyled)-len(sep))
+	hintsTrimmed := strings.TrimSpace(padTruncate(hints, rem))
+
+	line := statusStyled + styleMuted.Render(sep+hintsTrimmed)
+	return styleFooter.Width(m.width).MaxHeight(1).Render(line)
 }
 
 func (m Model) renderFilterMenu() string {
@@ -386,7 +403,7 @@ func (m Model) renderFilterMenu() string {
 			if i == m.jobFilterIdx {
 				active = " (active)"
 			}
-			b.WriteString(cursor + lbl + active + "\n")
+			b.WriteString(fmt.Sprintf("%s%s (%d)%s\n", cursor, lbl, m.jobFilterCount(i), active))
 		}
 	} else {
 		b.WriteString(styleTitle.Render("Companies Filter / Options") + "\n\n")
@@ -400,7 +417,7 @@ func (m Model) renderFilterMenu() string {
 			if i == m.compStatusIdx {
 				active = " (active)"
 			}
-			b.WriteString(cursor + lbl + active + "\n")
+			b.WriteString(fmt.Sprintf("%s%s (%d)%s\n", cursor, lbl, m.companyStatusCount(i), active))
 		}
 		b.WriteString("\n" + styleLabel.Render("ATS Type:") + "\n")
 		for j, ats := range companyATSOptions {
@@ -409,15 +426,15 @@ func (m Model) renderFilterMenu() string {
 			if idx == m.filterMenuIdx {
 				cursor = "> "
 			}
-			label := ats
-			if label == "" {
-				label = "Any ATS"
-			}
 			active := ""
 			if j == m.compATSIdx {
 				active = " (active)"
 			}
-			b.WriteString(cursor + label + active + "\n")
+			if ats == "" {
+				b.WriteString(fmt.Sprintf("%sAny ATS (%d)%s\n", cursor, m.compCountsTab.All, active))
+			} else {
+				b.WriteString(fmt.Sprintf("%s%s (%d)%s\n", cursor, ats, m.atsCounts[ats], active))
+			}
 		}
 	}
 	b.WriteString("\n" + styleMuted.Render("j/k: move · Enter: select · Esc: close"))
@@ -462,6 +479,44 @@ func (m Model) renderHelpModal() string {
 
 func (m Model) overlayModal(modal string) string {
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, modal)
+}
+
+func (m Model) jobFilterCount(idx int) int {
+	switch idx {
+	case 0:
+		return m.jobCountsTab.All
+	case 1:
+		return m.jobCountsTab.Explicit
+	case 2:
+		return m.jobCountsTab.Junior
+	case 3:
+		return m.jobCountsTab.New
+	case 4:
+		return m.jobCountsTab.Saved
+	case 5:
+		return m.jobCountsTab.Applied
+	case 6:
+		return m.jobCountsTab.Dismissed
+	default:
+		return 0
+	}
+}
+
+func (m Model) companyStatusCount(idx int) int {
+	switch idx {
+	case 0:
+		return m.compCountsTab.All
+	case 1:
+		return m.compCountsTab.Matched
+	case 2:
+		return m.compCountsTab.Unmatched
+	case 3:
+		return m.compCountsTab.Manual
+	case 4:
+		return m.compCountsTab.Hidden
+	default:
+		return 0
+	}
 }
 
 func nonEmptyOrDash(s string) string {

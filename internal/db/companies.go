@@ -214,6 +214,30 @@ func (s *Store) SetCompanyHidden(ctx context.Context, companyID int64, hidden bo
 	return err
 }
 
+// CompanyCounts holds counts for each TUI Companies status filter pill.
+type CompanyCounts struct {
+	All       int
+	Matched   int
+	Unmatched int
+	Manual    int
+	Hidden    int
+}
+
+// CompanyFilterCounts computes counts for all Companies status pills in one query.
+func (s *Store) CompanyFilterCounts(ctx context.Context) (CompanyCounts, error) {
+	var c CompanyCounts
+	err := s.sqlDB.QueryRowContext(ctx, `
+SELECT
+    COALESCE(SUM(CASE WHEN hidden = 0 THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN hidden = 0 AND career_url != '' THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN hidden = 0 AND career_url = '' THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN hidden = 0 AND career_url_source = 'manual' THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN hidden = 1 THEN 1 ELSE 0 END), 0)
+FROM companies
+`).Scan(&c.All, &c.Matched, &c.Unmatched, &c.Manual, &c.Hidden)
+	return c, err
+}
+
 // ATSSummary returns company counts grouped by ats_type (empty string = unmatched).
 func (s *Store) ATSSummary(ctx context.Context) (map[string]int, error) {
 	rows, err := s.sqlDB.QueryContext(ctx, `

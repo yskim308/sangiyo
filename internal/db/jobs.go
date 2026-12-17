@@ -272,6 +272,36 @@ ORDER BY CASE bt_signal WHEN 'EXPLICIT' THEN 0 WHEN 'INFERRED' THEN 1 ELSE 2 END
 	return out, rows.Err()
 }
 
+// JobCounts holds counts for each TUI Jobs filter pill.
+type JobCounts struct {
+	All       int
+	Explicit  int
+	Junior    int
+	New       int
+	Saved     int
+	Applied   int
+	Dismissed int
+}
+
+// JobFilterCounts computes counts for all Jobs filter pills in one query (excluding hidden companies).
+func (s *Store) JobFilterCounts(ctx context.Context) (JobCounts, error) {
+	var c JobCounts
+	err := s.sqlDB.QueryRowContext(ctx, `
+SELECT
+    COALESCE(SUM(CASE WHEN j.status != 'dismissed' THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN j.status != 'dismissed' AND j.bt_signal = 'EXPLICIT' THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN j.status != 'dismissed' AND j.is_junior = 1 THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN j.status = 'new' THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN j.status = 'saved' THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN j.status = 'applied' THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN j.status = 'dismissed' THEN 1 ELSE 0 END), 0)
+FROM jobs j
+LEFT JOIN companies co ON co.id = j.company_id
+WHERE co.id IS NULL OR co.hidden = 0
+`).Scan(&c.All, &c.Explicit, &c.Junior, &c.New, &c.Saved, &c.Applied, &c.Dismissed)
+	return c, err
+}
+
 // JobSummary returns counts grouped by source.
 func (s *Store) JobSummary(ctx context.Context) (map[string]int, error) {
 	rows, err := s.sqlDB.QueryContext(ctx, `SELECT source, COUNT(*) FROM jobs GROUP BY source`)
