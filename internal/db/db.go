@@ -1,0 +1,81 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	_ "modernc.org/sqlite"
+)
+
+// Store wraps the SQLite database connection.
+type Store struct {
+	sqlDB *sql.DB
+}
+
+// Open opens (or creates) the SQLite database at path and applies migrations.
+func Open(path string) (*Store, error) {
+	sqlDB, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite %q: %w", path, err)
+	}
+
+	// SQLite works best with a single writer connection and WAL mode.
+	sqlDB.SetMaxOpenConns(1)
+
+	if _, err := sqlDB.Exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("configure sqlite pragmas: %w", err)
+	}
+
+	s := &Store{sqlDB: sqlDB}
+	if err := s.migrate(context.Background()); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
+
+	return s, nil
+}
+
+// Close closes the underlying database connection.
+func (s *Store) Close() error {
+	if s == nil || s.sqlDB == nil {
+		return nil
+	}
+	return s.sqlDB.Close()
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	const schema = `
+CREATE TABLE IF NOT EXISTS companies (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    biz_reg_no      TEXT NOT NULL DEFAULT '',
+    raw_name        TEXT NOT NULL,
+    normalized_name TEXT NOT NULL,
+    service_type    TEXT NOT NULL,
+    industry_code   TEXT NOT NULL,
+    industry_name   TEXT NOT NULL,
+    size_code       TEXT NOT NULL DEFAULT '',
+    size_name       TEXT NOT NULL DEFAULT '',
+    address         TEXT NOT NULL DEFAULT '',
+    region          TEXT NOT NULL DEFAULT '',
+    homepage_url    TEXT NOT NULL DEFAULT '',
+    phone           TEXT NOT NULL DEFAULT '',
+    designated_year TEXT NOT NULL DEFAULT '',
+    career_url      TEXT NOT NULL DEFAULT '',
+    ats_type        TEXT NOT NULL DEFAULT '',
+    hidden          INTEGER NOT NULL DEFAULT 0,
+    updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(biz_reg_no, industry_code, raw_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_companies_service_industry
+    ON companies(service_type, industry_code);
+CREATE INDEX IF NOT EXISTS idx_companies_normalized_name
+    ON companies(normalized_name);
+`
+	if _, err := s.sqlDB.ExecContext(ctx, schema); err != nil {
+		return fmt.Errorf("apply sqlite schema: %w", err)
+	}
+	return nil
+}
